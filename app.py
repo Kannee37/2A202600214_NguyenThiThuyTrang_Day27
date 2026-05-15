@@ -179,8 +179,10 @@ if payload is not None:
 if st.session_state.final is not None:
     final = st.session_state.final
     action = final.get("final_action", "?")
-    if action.startswith("auto") or action.startswith("committed"):
+    if action in {"auto_committed", "committed", "committed_after_escalation"}:
         st.success(f"{action} - comment posted to {st.session_state.pr_url}")
+    elif "failed" in action:
+        st.error(f"{action} - failed to post comment to {st.session_state.pr_url}")
     elif action == "rejected":
         st.warning("Rejected - no comment posted")
     else:

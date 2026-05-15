@@ -1,10 +1,4 @@
-"""Exercise 1 — Confidence scoring + routing.
-
-Build a small LangGraph that fetches a PR, analyzes it, then routes to one of
-three terminal nodes by confidence. Goal: see the three branches print
-different messages on different PRs.
-
-"""
+"""Exercise 1 - Confidence scoring + routing."""
 
 from __future__ import annotations
 
@@ -28,59 +22,104 @@ console = Console()
 
 
 def node_fetch_pr(state: ReviewState) -> dict:
-    console.print("[cyan]→ fetch_pr[/cyan]")
+    console.print("[cyan]-> fetch_pr[/cyan]")
     with console.status("[dim]Fetching PR from GitHub...[/dim]"):
         pr = fetch_pr(state["pr_url"])
-    console.print(f"  [green]✓[/green] {len(pr.files_changed)} files, head {pr.head_sha[:7]}")
+    console.print(f"  [green]ok[/green] {len(pr.files_changed)} files, head {pr.head_sha[:7]}")
     return {
-        "pr_title": pr.title, "pr_diff": pr.diff,
-        "pr_files": pr.files_changed, "pr_head_sha": pr.head_sha,
+        "pr_title": pr.title,
+        "pr_diff": pr.diff,
+        "pr_files": pr.files_changed,
+        "pr_head_sha": pr.head_sha,
     }
 
 
 def node_analyze(state: ReviewState) -> dict:
-    console.print("[cyan]→ analyze[/cyan]")
-    # TODO: call the LLM with structured output PRAnalysis.
-    # Hint:  llm = get_llm().with_structured_output(PRAnalysis)
-    #        analysis = llm.invoke([...])
-    #        return {"analysis": analysis}
-    # When implemented, wrap the call in:
-    #        with console.status("[dim]LLM thinking...[/dim]"):
-    #            analysis = llm.invoke([...])
-    raise NotImplementedError("Implement node_analyze")
+    console.print("[cyan]-> analyze[/cyan]")
+    llm = get_llm().with_structured_output(PRAnalysis)
+    with console.status("[dim]LLM thinking...[/dim]"):
+        analysis = llm.invoke([
+            {
+                "role": "system",
+                "content": (
+                    "You are a senior code reviewer. Analyze the PR diff and return "
+                    "a structured review. Calibrate confidence carefully: high for "
+                    "small mechanical changes, medium when a human should approve, "
+                    "low when security, data integrity, migration, or missing-context "
+                    "risks require escalation."
+                ),
+            },
+            {
+                "role": "user",
+                "content": (
+                    f"PR title: {state['pr_title']}\n"
+                    f"Changed files: {', '.join(state.get('pr_files', []))}\n\n"
+                    f"Diff:\n{state['pr_diff']}"
+                ),
+            },
+        ])
+    console.print(
+        f"  [green]ok[/green] confidence={analysis.confidence:.0%}, "
+        f"{len(analysis.comments)} comment(s)"
+    )
+    return {"analysis": analysis}
 
 
 def node_route(state: ReviewState) -> dict:
-    console.print("[cyan]→ route[/cyan]")
-    # TODO: read state["analysis"].confidence and return
-    #       {"decision": "auto_approve" | "human_approval" | "escalate"}
-    # Thresholds provided: AUTO_APPROVE_THRESHOLD (0.85) and ESCALATE_THRESHOLD (0.60).
-    raise NotImplementedError("Implement node_route")
+    console.print("[cyan]-> route[/cyan]")
+    confidence = state["analysis"].confidence
+    if confidence >= AUTO_APPROVE_THRESHOLD:
+        decision = "auto_approve"
+    elif confidence < ESCALATE_THRESHOLD:
+        decision = "escalate"
+    else:
+        decision = "human_approval"
+    console.print(f"  [green]ok[/green] decision=[bold]{decision}[/bold] (confidence={confidence:.0%})")
+    return {"decision": decision}
 
 
 def node_auto_approve(state: ReviewState) -> dict:
-    console.print("[green]✓ AUTO APPROVE[/green] — high confidence, no human needed")
+    console.print("[green]AUTO APPROVE[/green] - high confidence, no human needed")
     return {"final_action": "auto_approved"}
 
 
 def node_human_approval(state: ReviewState) -> dict:
-    console.print("[yellow]✓ HUMAN APPROVAL[/yellow] — placeholder, exercise 2 will pause here")
+    console.print("[yellow]HUMAN APPROVAL[/yellow] - placeholder, exercise 2 will pause here")
     return {"final_action": "pending_human_approval"}
 
 
 def node_escalate(state: ReviewState) -> dict:
-    console.print("[red]✓ ESCALATE[/red] — placeholder, exercise 3 will ask the reviewer questions")
+    console.print("[red]ESCALATE[/red] - placeholder, exercise 3 will ask the reviewer questions")
     return {"final_action": "pending_escalation"}
 
 
 def build_graph():
-    g = StateGraph(ReviewState)
-    # TODO: add_node for the 6 nodes above (fetch_pr, analyze, route, auto_approve, human_approval, escalate)
-    # TODO: add_edge from START → fetch_pr → analyze → route
-    # TODO: add_conditional_edges on "route" with mapping
-    #       {"auto_approve": "auto_approve", "human_approval": "human_approval", "escalate": "escalate"}
-    # TODO: add_edge from each terminal node → END
-    return g.compile()
+    graph = StateGraph(ReviewState)
+    for name, fn in [
+        ("fetch_pr", node_fetch_pr),
+        ("analyze", node_analyze),
+        ("route", node_route),
+        ("auto_approve", node_auto_approve),
+        ("human_approval", node_human_approval),
+        ("escalate", node_escalate),
+    ]:
+        graph.add_node(name, fn)
+
+    graph.add_edge(START, "fetch_pr")
+    graph.add_edge("fetch_pr", "analyze")
+    graph.add_edge("analyze", "route")
+    graph.add_conditional_edges(
+        "route",
+        lambda s: s["decision"],
+        {
+            "auto_approve": "auto_approve",
+            "human_approval": "human_approval",
+            "escalate": "escalate",
+        },
+    )
+    for terminal in ("auto_approve", "human_approval", "escalate"):
+        graph.add_edge(terminal, END)
+    return graph.compile()
 
 
 def main() -> None:
@@ -89,7 +128,7 @@ def main() -> None:
     parser.add_argument("--pr", required=True)
     args = parser.parse_args()
 
-    console.rule("[bold]Exercise 1 — confidence routing[/bold]")
+    console.rule("[bold]Exercise 1 - confidence routing[/bold]")
     console.print(f"[dim]PR: {args.pr}[/dim]\n")
 
     app = build_graph()
